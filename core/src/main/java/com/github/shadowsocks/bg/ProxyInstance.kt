@@ -31,11 +31,16 @@ import com.github.shadowsocks.plugin.PluginConfiguration
 import com.github.shadowsocks.plugin.PluginManager
 import com.github.shadowsocks.preference.DataStore
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.URI
 import java.net.URISyntaxException
+import timber.log.Timber
 
 /**
  * This class sets up environment for ss-local.
@@ -78,6 +83,19 @@ class ProxyInstance(val profile: Profile, private val route: String = profile.ef
         // init JSON config
         this.configFile = configFile
         val config = profile.toJson()
+        val rawHost = profile.host.trim()
+        if (rawHost.isNotEmpty() && !rawHost.all { it.isDigit() || it == '.' } && !rawHost.contains(':')) {
+            try {
+                val addrs = runBlocking(Dispatchers.IO) { InetAddress.getAllByName(rawHost) }
+                val chosen = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull()
+                if (chosen?.hostAddress != null) {
+                    config.put("server", chosen.hostAddress)
+                    Timber.i("Resolved server $rawHost -> ${chosen.hostAddress}")
+                }
+            } catch (e: Exception) {
+                Timber.w(e, "Failed to pre-resolve server host $rawHost")
+            }
+        }
         plugin?.let { (path, opts, isV2) ->
             if (service.isVpnService) {
                 if (isV2) opts["__android_vpn"] = "" else config.put("plugin_args", JSONArray(arrayOf("-V")))
