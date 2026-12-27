@@ -105,6 +105,9 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var udpFallback: Long?
         get() = privateStore.getLong(Key.udpFallback)
         set(value) = privateStore.putLong(Key.udpFallback, value)
+    var routingRuleId: Long?
+        get() = privateStore.getLong(Key.routingRuleId)
+        set(value) = privateStore.putLong(Key.routingRuleId, value)
     var dirty: Boolean
         get() = privateStore.getBoolean(Key.dirty) ?: false
         set(value) = privateStore.putBoolean(Key.dirty, value)

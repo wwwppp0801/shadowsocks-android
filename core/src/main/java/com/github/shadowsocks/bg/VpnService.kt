@@ -157,6 +157,7 @@ class VpnService : BaseVpnService(), BaseService.Interface {
 
     private fun startVpn(): FileDescriptor {
         val profile = data.proxy!!.profile
+        val routing = profile.effectiveRouting()
         val builder = Builder()
                 .setConfigureIntent(Core.configureIntent(this))
                 .setSession(profile.formattedName)
@@ -167,23 +168,23 @@ class VpnService : BaseVpnService(), BaseService.Interface {
         if (profile.ipv6) builder.addAddress(PRIVATE_VLAN6_CLIENT, 126)
 
         val me = packageName
-        if (profile.proxyApps) {
-            profile.individual.split('\n')
+        if (routing.proxyApps) {
+            routing.individual.split('\n')
                     .filter { it != me }
                     .forEach {
                         try {
-                            if (profile.bypass) builder.addDisallowedApplication(it)
+                            if (routing.bypass) builder.addDisallowedApplication(it)
                             else builder.addAllowedApplication(it)
                         } catch (ex: PackageManager.NameNotFoundException) {
                             Timber.w(ex)
                         }
                     }
-            if (profile.bypass) builder.addDisallowedApplication(me)
+            if (routing.bypass) builder.addDisallowedApplication(me)
         } else {
             builder.addDisallowedApplication(me)
         }
 
-        when (profile.route) {
+        when (routing.route) {
             Acl.ALL, Acl.BYPASS_CHN, Acl.CUSTOM_RULES -> {
                 builder.addRoute("0.0.0.0", 0)
                 if (profile.ipv6) builder.addRoute("::", 0)

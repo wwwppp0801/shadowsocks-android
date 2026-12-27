@@ -27,6 +27,7 @@ import com.github.shadowsocks.preference.DataStore
 import com.github.shadowsocks.utils.DirectBoot
 import com.github.shadowsocks.utils.forEachTry
 import org.json.JSONArray
+import org.json.JSONObject
 import timber.log.Timber
 import java.io.IOException
 import java.io.InputStream
@@ -70,7 +71,11 @@ object ProfileManager {
         } else Core.currentProfile?.main
         val lazyClear = lazy { clear() }
         jsons.asIterable().forEachTry { json ->
-            Profile.parseJson(json.bufferedReader().readText(), feature) {
+            Profile.parseJson(
+                json.bufferedReader().readText(),
+                feature,
+                createRoutingRule = { RoutingRuleManager.createRoutingRule(it) }
+            ) {
                 if (replace) {
                     lazyClear.value
                     // if two profiles has the same address, treat them as the same profile and copy stats over
@@ -84,10 +89,18 @@ object ProfileManager {
         }
     }
 
-    fun serializeToJson(profiles: List<Profile>? = getActiveProfiles()): JSONArray? {
+    fun serializeToJson(
+        profiles: List<Profile>? = getActiveProfiles(),
+        routingRules: List<RoutingRule> = RoutingRuleManager.getAllRoutingRules()
+    ): JSONArray? {
         if (profiles == null) return null
-        val lookup = LongSparseArray<Profile>(profiles.size).apply { profiles.forEach { put(it.id, it) } }
-        return JSONArray(profiles.map { it.toJson(lookup) }.toTypedArray())
+        val lookup = profiles.associateBy { it.id }
+        val ruleMap = routingRules.associateBy { it.id }
+        val array = JSONArray(profiles.map { it.toJson(lookup) { id -> ruleMap[id] } }.toTypedArray())
+        if (routingRules.isNotEmpty()) {
+            array.put(JSONObject().put("routing_rules", JSONArray(routingRules.map { it.toJson() })))
+        }
+        return array
     }
 
     /**

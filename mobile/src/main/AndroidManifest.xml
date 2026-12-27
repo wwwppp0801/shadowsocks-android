@@ -45,6 +45,14 @@
             android:launchMode="singleTask"/>
 
         <activity
+            android:name=".RoutingRuleConfigActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Shadowsocks.Immersive"
+            android:excludeFromRecents="true"
+            android:label="@string/routing_rule_edit"
+            android:launchMode="singleTask"/>
+
+        <activity
             android:name=".AppManager"
             android:exported="false"
             android:label="@string/proxied_apps"

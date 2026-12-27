@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+                  xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <EditTextPreference
+            app:key="routingRuleName"
+            app:icon="@drawable/ic_social_emoji_symbols"
+            app:title="@string/routing_rule_name"
+            app:useSimpleSummaryProvider="true"/>
+
+    <com.takisoft.preferencex.SimpleMenuPreference
+            app:key="route"
+            app:icon="@drawable/ic_maps_directions"
+            app:entries="@array/route_entry"
+            app:entryValues="@array/route_value"
+            app:title="@string/route_list"
+            app:useSimpleSummaryProvider="true"/>
+
+    <SwitchPreference
+            app:key="isProxyApps"
+            app:icon="@drawable/ic_navigation_apps"
+            app:summary="@string/proxied_apps_summary"
+            app:title="@string/proxied_apps"/>
+
+</PreferenceScreen>

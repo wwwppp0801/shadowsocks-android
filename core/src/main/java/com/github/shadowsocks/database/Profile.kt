@@ -73,6 +73,7 @@ data class Profile(
         var individual: String = "",
         var plugin: String? = null,
         var udpFallback: Long? = null,
+        var routingRuleId: Long? = null,
 
         // managed fields
         var subscription: SubscriptionStatus = SubscriptionStatus.UserConfigured,
@@ -164,6 +165,8 @@ data class Profile(
 
         private class JsonParser(private val feature: Profile? = null) : ArrayList<Profile>() {
             val fallbackMap = mutableMapOf<Profile, Profile>()
+            val routingRules = LinkedHashMap<Long, RoutingRule>()
+            val routingRuleRefMap = mutableMapOf<Profile, Long>()
 
             private fun tryParse(json: JSONObject, fallback: Boolean = false): Profile? {
                 val host = json.optString("server")
@@ -199,6 +202,12 @@ data class Profile(
                         } ?: individual
                     }
                     udpdns = json.optBoolean("udpdns", udpdns)
+                    if (json.has("routing_rule_id") && !json.isNull("routing_rule_id")) {
+                        val refId = json.optLong("routing_rule_id", -1L)
+                        if (refId > 0) routingRuleRefMap[this] = refId
+                    } else {
+                        routingRuleId = null
+                    }
                     json.optJSONObject("udp_fallback")?.let { tryParse(it, true) }?.also { fallbackMap[this] = it }
                 }
             }
@@ -207,7 +216,20 @@ data class Profile(
                 when (json) {
                     is JSONObject -> {
                         val profile = tryParse(json)
-                        if (profile != null) add(profile) else json.keys().forEach { process(json.opt(it)) }
+                        if (profile != null) {
+                            add(profile)
+                        } else {
+                            json.optJSONArray("routing_rules")?.let { arr ->
+                                0.until(arr.length()).forEach { idx ->
+                                    arr.optJSONObject(idx)?.let(RoutingRule::fromJson)?.also { rule ->
+                                        if (rule.id > 0) routingRules[rule.id] = rule
+                                    }
+                                }
+                            }
+                            json.keys().forEach { key ->
+                                if (key != "routing_rules") process(json.opt(key))
+                            }
+                        }
                     }
                     is JSONArray -> 0.until(json.length()).forEach { process(json.opt(it)) }
                     // ignore other types
@@ -215,6 +237,7 @@ data class Profile(
             }
 
             fun finalize(create: (Profile) -> Profile) {
+                if (fallbackMap.isEmpty()) return
                 val profiles = ProfileManager.getAllProfiles() ?: emptyList()
                 for ((profile, fallback) in fallbackMap) {
                     val match = profiles.firstOrNull {
@@ -228,10 +251,24 @@ data class Profile(
             }
         }
 
-        fun parseJson(json: String, feature: Profile? = null, create: (Profile) -> Profile) {
+        fun parseJson(
+            json: String,
+            feature: Profile? = null,
+            createRoutingRule: ((RoutingRule) -> RoutingRule)? = null,
+            create: (Profile) -> Profile
+        ) {
             JsonParser(feature).run {
                 JSONTokener(json).apply { while (more()) process(nextValue()) }
+                val ruleIdMap = mutableMapOf<Long, Long>()
+                if (createRoutingRule != null) {
+                    for ((exportedId, rule) in routingRules) {
+                        val created = createRoutingRule(rule.copy(id = 0))
+                        ruleIdMap[exportedId] = created.id
+                    }
+                }
                 for (i in indices) {
+                    val refId = routingRuleRefMap[this[i]]
+                    this[i].routingRuleId = if (refId != null) ruleIdMap[refId] else null
                     val fallback = fallbackMap.remove(this[i])
                     this[i] = create(this[i])
                     fallback?.also { fallbackMap[this[i]] = it }
@@ -267,12 +304,25 @@ data class Profile(
         @Query("DELETE FROM `Profile` WHERE `id` = :id")
         fun delete(id: Long): Int
 
+        @Query("SELECT * FROM `Profile` WHERE `routingRuleId` = :routingRuleId")
+        fun listByRoutingRule(routingRuleId: Long): List<Profile>
+
+        @Query("SELECT COUNT(*) FROM `Profile` WHERE `routingRuleId` = :routingRuleId")
+        fun countByRoutingRule(routingRuleId: Long): Int
+
         @Query("DELETE FROM `Profile`")
         fun deleteAll(): Int
     }
 
     val formattedAddress get() = (if (host.contains(":")) "[%s]:%d" else "%s:%d").format(host, remotePort)
     val formattedName get() = if (name.isNullOrEmpty()) formattedAddress else name!!
+
+    fun resolveRouting(ruleLookup: (Long) -> RoutingRule?): EffectiveRouting {
+        val rule = routingRuleId?.let(ruleLookup)
+        return rule?.toEffectiveRouting() ?: EffectiveRouting(route, proxyApps, bypass, individual)
+    }
+
+    fun effectiveRouting(): EffectiveRouting = resolveRouting { RoutingRuleManager.getRoutingRule(it) }
 
     fun copyFeatureSettingsTo(profile: Profile) {
         profile.route = route
@@ -282,6 +332,7 @@ data class Profile(
         profile.bypass = bypass
         profile.individual = individual
         profile.udpdns = udpdns
+        profile.routingRuleId = routingRuleId
     }
 
     fun toUri(): Uri {
@@ -301,12 +352,32 @@ data class Profile(
 
     override fun toString() = toUri().toString()
 
-    fun toJson(profiles: LongSparseArray<Profile>? = null): JSONObject = JSONObject().apply {
+    fun toJson(
+        profiles: LongSparseArray<Profile>? = null,
+        routingRuleLookup: ((Long) -> RoutingRule?) = { RoutingRuleManager.getRoutingRule(it) }
+    ): JSONObject = toJsonInternal(
+        fallbackLookup = profiles?.let { { id -> it.get(id) } },
+        routingRuleLookup = routingRuleLookup,
+    )
+
+    fun toJson(
+        profiles: Map<Long, Profile>,
+        routingRuleLookup: ((Long) -> RoutingRule?) = { RoutingRuleManager.getRoutingRule(it) }
+    ): JSONObject = toJsonInternal(
+        fallbackLookup = profiles::get,
+        routingRuleLookup = routingRuleLookup,
+    )
+
+    private fun toJsonInternal(
+        fallbackLookup: ((Long) -> Profile?)?,
+        routingRuleLookup: (Long) -> RoutingRule?
+    ): JSONObject = JSONObject().apply {
         put("server", host)
         put("server_port", remotePort)
         put("password", password)
         put("method", method)
-        if (profiles == null) return@apply
+        if (fallbackLookup == null) return@apply
+        val effective = resolveRouting(routingRuleLookup)
         PluginConfiguration(plugin ?: "").getOptions().also {
             if (it.id.isNotEmpty()) {
                 put("plugin", it.id)
@@ -314,20 +385,24 @@ data class Profile(
             }
         }
         put("remarks", name)
-        put("route", route)
+        put("route", effective.route)
         put("remote_dns", remoteDns)
         put("ipv6", ipv6)
         put("metered", metered)
         put("proxy_apps", JSONObject().apply {
-            put("enabled", proxyApps)
-            if (proxyApps) {
-                put("bypass", bypass)
+            put("enabled", effective.proxyApps)
+            if (effective.proxyApps) {
+                put("bypass", effective.bypass)
                 // android_ prefix is used because package names are Android specific
-                put("android_list", JSONArray(individual.split("\n")))
+                put("android_list", JSONArray(effective.individual.split("\n")))
             }
         })
         put("udpdns", udpdns)
-        val fallback = profiles.get(udpFallback ?: return@apply)
+        val boundRuleId = routingRuleId
+        if (boundRuleId != null && routingRuleLookup(boundRuleId) != null) {
+            put("routing_rule_id", boundRuleId)
+        }
+        val fallback = fallbackLookup(udpFallback ?: return@apply)
         if (fallback != null && fallback.plugin.isNullOrEmpty()) fallback.toJson().also { put("udp_fallback", it) }
     }
 
@@ -348,6 +423,7 @@ data class Profile(
         DataStore.individual = individual
         DataStore.plugin = plugin ?: ""
         DataStore.udpFallback = udpFallback
+        DataStore.routingRuleId = routingRuleId
         DataStore.privateStore.remove(Key.dirty)
     }
 
@@ -371,5 +447,6 @@ data class Profile(
         individual = DataStore.individual
         plugin = DataStore.plugin
         udpFallback = DataStore.udpFallback
+        routingRuleId = DataStore.routingRuleId
     }
 }
