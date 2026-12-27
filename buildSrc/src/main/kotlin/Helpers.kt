@@ -79,6 +79,24 @@ fun Project.setupApp() {
             "zh-rCN",
             "zh-rTW",
         ))
+        val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+        val keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+        val keyAlias = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+        val keyPassword = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+        val hasReleaseSigning = keystorePath != null &&
+            keystorePassword != null &&
+            keyAlias != null &&
+            keyPassword != null
+        if (hasReleaseSigning) {
+            signingConfigs {
+                create("release") {
+                    storeFile = java.io.File(keystorePath)
+                    storePassword = keystorePassword
+                    this.keyAlias = keyAlias
+                    this.keyPassword = keyPassword
+                }
+            }
+        }
         buildTypes {
             getByName("debug") {
                 isPseudoLocalesEnabled = true
@@ -88,6 +106,9 @@ fun Project.setupApp() {
                 isShrinkResources = true
                 isMinifyEnabled = true
                 proguardFile(getDefaultProguardFile("proguard-android.txt"))
+                if (hasReleaseSigning) {
+                    signingConfig = signingConfigs.getByName("release")
+                }
             }
         }
         lint.disable += "RemoveWorkManagerInitializer"

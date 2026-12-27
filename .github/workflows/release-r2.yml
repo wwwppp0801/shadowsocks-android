@@ -1,0 +1,320 @@
+name: Release to Cloudflare R2
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version/tag (optional, e.g. v5.3.5 or 5.3.5)'
+        required: false
+        type: string
+      modules:
+        description: 'Comma-separated modules to build ("mobile" or "mobile,tv")'
+        required: false
+        default: 'mobile'
+        type: string
+      dry_run:
+        description: 'Build and generate site preview artifact without uploading to R2'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  R2_BUCKET: shadowsocks-android
+  R2_BASE_URL: https://ss.wangp.org
+
+concurrency:
+  group: release-r2-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Signed Release APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      build_time: ${{ steps.meta.outputs.build_time }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${{ inputs.version }}" ]; then
+            TAG="${{ inputs.version }}"
+            [[ "$TAG" == v* ]] || TAG="v${TAG}"
+          else
+            BASE_VERSION="$(grep -oE 'versionName\s*=\s*"[^"]+"' buildSrc/src/main/kotlin/Helpers.kt | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' | sed -E 's/-.*$//')"
+            BASE_VERSION="${BASE_VERSION:-0.0.0}"
+            TAG="v${BASE_VERSION}-wp.${{ github.run_number }}"
+          fi
+          VERSION="${TAG#v}"
+          BUILD_TIME="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build_time=${BUILD_TIME}" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag=${TAG}, version=${VERSION}, build_time=${BUILD_TIME}"
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: jetbrains
+          java-version: 21
+
+      - name: Setup Rust Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties') }}
+
+      - name: Cargo cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/src/main/rust/shadowsocks-rust/target
+          key: cargo-${{ hashFiles('core/src/main/rust/shadowsocks-rust/Cargo.lock') }}
+
+      - name: Decode keystore and build signed release APKs
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          MODULES_INPUT: ${{ inputs.modules || 'mobile' }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repository secret ${name} required for Android release signing"
+              exit 1
+            fi
+          done
+
+          export ANDROID_KEYSTORE_PATH="${RUNNER_TEMP}/release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+
+          GRADLE_TASKS=()
+          IFS=',' read -ra RAW_MODULES <<< "$MODULES_INPUT"
+          for raw in "${RAW_MODULES[@]}"; do
+            mod="$(echo "$raw" | xargs)"
+            case "$mod" in
+              mobile) GRADLE_TASKS+=(":mobile:assembleRelease") ;;
+              tv) GRADLE_TASKS+=(":tv:assembleFreedomRelease") ;;
+              "") ;;
+              *)
+                echo "::error::Unsupported module '${mod}' (expected 'mobile' or 'tv')"
+                exit 1
+                ;;
+            esac
+          done
+
+          if [ ${#GRADLE_TASKS[@]} -eq 0 ]; then
+            echo "::error::No Gradle tasks selected from modules='${MODULES_INPUT}'"
+            exit 1
+          fi
+
+          echo "Running ./gradlew ${GRADLE_TASKS[*]}"
+          ./gradlew "${GRADLE_TASKS[@]}"
+
+      - name: Verify APK signatures and normalize filenames
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "${SDK_ROOT}/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under ${SDK_ROOT}/build-tools"
+            exit 1
+          fi
+
+          mkdir -p dist-apks
+          shopt -s nullglob
+
+          process_apk() {
+            local apk="$1"
+            local module="$2"
+            local base
+            base="$(basename "$apk")"
+            if [[ "$base" == *-unsigned.apk ]]; then
+              echo "::error::Found unsigned APK: ${apk}"
+              exit 1
+            fi
+            echo "Verifying signature for ${apk}"
+            "$APKSIGNER" verify --verbose "$apk"
+
+            local abi
+            if [[ "$base" =~ arm64-v8a ]]; then
+              abi="arm64-v8a"
+            elif [[ "$base" =~ armeabi-v7a ]]; then
+              abi="armeabi-v7a"
+            elif [[ "$base" =~ x86_64 ]]; then
+              abi="x86_64"
+            elif [[ "$base" =~ (^|[-_])x86([-_.]|$) ]]; then
+              abi="x86"
+            else
+              abi="universal"
+            fi
+
+            local dest="dist-apks/shadowsocks-${module}-${RELEASE_VERSION}-${abi}.apk"
+            cp -v "$apk" "$dest"
+          }
+
+          for apk in mobile/build/outputs/apk/release/*.apk; do
+            process_apk "$apk" "mobile"
+          done
+
+          for apk in tv/build/outputs/apk/freedom/release/*.apk; do
+            process_apk "$apk" "tv"
+          done
+
+          ls -la dist-apks
+          if [ -z "$(ls -A dist-apks)" ]; then
+            echo "::error::No release APKs found"
+            exit 1
+          fi
+
+      - name: Upload signed APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apks
+          path: dist-apks/*.apk
+          if-no-files-found: error
+
+  publish-r2:
+    name: Publish to Cloudflare R2
+    needs: [build]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-r2-publish
+      cancel-in-progress: false
+    env:
+      RELEASE_TAG: ${{ needs.build.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.build.outputs.version }}
+      BUILD_TIME: ${{ needs.build.outputs.build_time }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Test R2 index generator
+        run: node --test scripts-workflow/generate-r2-index.test.mjs
+
+      - name: Download signed APK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-apks
+          path: artifacts
+
+      - name: Compute SHA256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd artifacts && sha256sum * > ../current-sums.txt)
+          HTTP_STATUS="$(curl -sS -w '%{http_code}' -o existing-sums.txt "${R2_BASE_URL}/releases/${RELEASE_TAG}/SHA256SUMS.txt?t=$(date +%s)")"
+          if [ "$HTTP_STATUS" = "404" ]; then
+            : > existing-sums.txt
+          elif [ "$HTTP_STATUS" != "200" ]; then
+            echo "::error::Failed to fetch existing SHA256SUMS.txt (HTTP ${HTTP_STATUS}); refusing to overwrite it"
+            exit 1
+          elif [ ! -s existing-sums.txt ] || grep -Evq '^[0-9a-f]{64}  [^/]+$' existing-sums.txt; then
+            echo "::error::Existing SHA256SUMS.txt for ${RELEASE_TAG} is empty or malformed; refusing to merge"
+            exit 1
+          fi
+          awk 'NR == FNR { seen[substr($0, 67)] = 1; print; next } !(substr($0, 67) in seen)' \
+            current-sums.txt existing-sums.txt | sort -k2 > artifacts/SHA256SUMS.txt
+          cat artifacts/SHA256SUMS.txt
+
+      - name: Generate R2 index.html and releases.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXISTING_RELEASES=""
+          HTTP_STATUS="$(curl -sS -w '%{http_code}' -o existing-releases.json "${R2_BASE_URL}/releases.json?t=$(date +%s)")"
+          if [ "$HTTP_STATUS" = "200" ]; then
+            EXISTING_RELEASES="existing-releases.json"
+          elif [ "$HTTP_STATUS" = "404" ]; then
+            rm -f existing-releases.json
+          else
+            echo "::error::Failed to fetch existing releases.json (HTTP ${HTTP_STATUS}); refusing to overwrite live download index"
+            exit 1
+          fi
+
+          node scripts-workflow/generate-r2-index.mjs \
+            --artifacts-dir artifacts \
+            --out-dir site \
+            --tag "$RELEASE_TAG" \
+            --version "$RELEASE_VERSION" \
+            --base-url "$R2_BASE_URL" \
+            --build-time "$BUILD_TIME" \
+            ${EXISTING_RELEASES:+--existing-manifest "$EXISTING_RELEASES"}
+
+      - name: Upload dry-run preview
+        if: inputs.dry_run
+        uses: actions/upload-artifact@v4
+        with:
+          name: r2-preview-${{ needs.build.outputs.tag }}
+          path: |
+            site/
+            artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Upload artifacts and index to Cloudflare R2
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          for file in artifacts/*; do
+            [ -f "$file" ] || continue
+            filename="$(basename "$file")"
+            echo "Uploading ${filename} -> ${R2_BUCKET}/releases/${RELEASE_TAG}/${filename}"
+            npx --yes wrangler r2 object put "${R2_BUCKET}/releases/${RELEASE_TAG}/${filename}" \
+              --file "$file" \
+              --remote
+          done
+
+          echo "Uploading index.html -> ${R2_BUCKET}/index.html"
+          npx --yes wrangler r2 object put "${R2_BUCKET}/index.html" \
+            --file site/index.html \
+            --content-type "text/html; charset=utf-8" \
+            --cache-control "no-store" \
+            --remote
+
+          echo "Uploading releases.json -> ${R2_BUCKET}/releases.json"
+          npx --yes wrangler r2 object put "${R2_BUCKET}/releases.json" \
+            --file site/releases.json \
+            --content-type "application/json" \
+            --cache-control "no-store" \
+            --remote
