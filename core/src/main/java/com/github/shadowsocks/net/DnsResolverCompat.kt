@@ -193,9 +193,15 @@ sealed class DnsResolverCompat {
                     throw e
                 }
             }
+            val qType = try {
+                Message(query).question?.type
+            } catch (_: IOException) {
+                null
+            }
             val shouldFallback = try {
                 val msg = Message(rawResult)
-                msg.header.rcode != Rcode.NOERROR
+                msg.header.rcode != Rcode.NOERROR ||
+                        (qType == Type.A && msg.getSection(Section.ANSWER).none { it is ARecord })
             } catch (_: IOException) {
                 true
             }
