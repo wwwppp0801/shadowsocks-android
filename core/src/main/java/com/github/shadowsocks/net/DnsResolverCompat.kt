@@ -101,8 +101,8 @@ sealed class DnsResolverCompat {
         override suspend fun resolveOnActiveNetwork(host: String) =
                 withContext(unboundedIO) { InetAddress.getAllByName(host) }
 
-        private suspend fun resolveRaw(query: ByteArray, networkSpecified: Boolean = true,
-                                       hostResolver: suspend (String) -> Array<InetAddress>): ByteArray {
+        internal suspend fun resolveRaw(query: ByteArray, networkSpecified: Boolean = true,
+                                        hostResolver: suspend (String) -> Array<InetAddress>): ByteArray {
             val request = try {
                 Message(query)
             } catch (e: IOException) {
@@ -175,14 +175,22 @@ sealed class DnsResolverCompat {
         override suspend fun resolveOnActiveNetwork(host: String) = resolve(activeNetwork, host)
 
         override suspend fun resolveRaw(network: Network, query: ByteArray): ByteArray {
-            return suspendCancellableCoroutine { cont ->
-                val signal = CancellationSignal()
-                cont.invokeOnCancellation { signal.cancel() }
-                DnsResolver.getInstance().rawQuery(network, query, DnsResolver.FLAG_NO_RETRY, this,
-                        signal, object : DnsResolver.Callback<ByteArray> {
-                    override fun onAnswer(answer: ByteArray, rcode: Int) = cont.resume(answer)
-                    override fun onError(error: DnsResolver.DnsException) = cont.resumeWithException(IOException(error))
-                })
+            return try {
+                suspendCancellableCoroutine { cont ->
+                    val signal = CancellationSignal()
+                    cont.invokeOnCancellation { signal.cancel() }
+                    DnsResolver.getInstance().rawQuery(network, query, DnsResolver.FLAG_NO_RETRY, this,
+                            signal, object : DnsResolver.Callback<ByteArray> {
+                        override fun onAnswer(answer: ByteArray, rcode: Int) = cont.resume(answer)
+                        override fun onError(error: DnsResolver.DnsException) = cont.resumeWithException(IOException(error))
+                    })
+                }
+            } catch (e: IOException) {
+                try {
+                    DnsResolverCompat23.resolveRaw(query) { resolve(network, it) }
+                } catch (_: UnsupportedOperationException) {
+                    throw e
+                }
             }
         }
         override suspend fun resolveRawOnActiveNetwork(query: ByteArray) = resolveRaw(activeNetwork, query)
