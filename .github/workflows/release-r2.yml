@@ -58,7 +58,7 @@ jobs:
             TAG="${{ inputs.version }}"
             [[ "$TAG" == v* ]] || TAG="v${TAG}"
           else
-            BASE_VERSION="$(grep -oE 'versionName\s*=\s*"[^"]+"' buildSrc/src/main/kotlin/Helpers.kt | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' | sed -E 's/-.*$//')"
+            BASE_VERSION="$(grep -E 'versionName\s*=' buildSrc/src/main/kotlin/Helpers.kt | grep -oE '"[0-9]+\.[0-9]+\.[0-9]+[^"]*"' | head -n 1 | tr -d '"' | sed -E 's/-.*$//' || true)"
             BASE_VERSION="${BASE_VERSION:-0.0.0}"
             TAG="v${BASE_VERSION}-wp.${{ github.run_number }}"
           fi
