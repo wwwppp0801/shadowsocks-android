@@ -38,6 +38,7 @@ import org.xbill.DNS.Message
 import org.xbill.DNS.Name
 import org.xbill.DNS.Opcode
 import org.xbill.DNS.PTRRecord
+import org.xbill.DNS.Rcode
 import org.xbill.DNS.ReverseMap
 import org.xbill.DNS.Section
 import org.xbill.DNS.Type
@@ -175,8 +176,8 @@ sealed class DnsResolverCompat {
         override suspend fun resolveOnActiveNetwork(host: String) = resolve(activeNetwork, host)
 
         override suspend fun resolveRaw(network: Network, query: ByteArray): ByteArray {
-            return try {
-                suspendCancellableCoroutine { cont ->
+            val rawResult = try {
+                suspendCancellableCoroutine<ByteArray> { cont ->
                     val signal = CancellationSignal()
                     cont.invokeOnCancellation { signal.cancel() }
                     DnsResolver.getInstance().rawQuery(network, query, DnsResolver.FLAG_NO_RETRY, this,
@@ -186,12 +187,28 @@ sealed class DnsResolverCompat {
                     })
                 }
             } catch (e: IOException) {
-                try {
-                    DnsResolverCompat23.resolveRaw(query) { resolve(network, it) }
+                return try {
+                    DnsResolverCompat23.resolveRaw(query) { DnsResolverCompat23.resolve(network, it) }
                 } catch (_: UnsupportedOperationException) {
                     throw e
                 }
             }
+            val shouldFallback = try {
+                val msg = Message(rawResult)
+                msg.header.rcode != Rcode.NOERROR
+            } catch (_: IOException) {
+                true
+            }
+            if (shouldFallback) {
+                try {
+                    return DnsResolverCompat23.resolveRaw(query) { DnsResolverCompat23.resolve(network, it) }
+                } catch (_: UnsupportedOperationException) {
+                    // non A/AAAA query, keep original raw response
+                } catch (_: IOException) {
+                    // fallback failed, keep original raw response
+                }
+            }
+            return rawResult
         }
         override suspend fun resolveRawOnActiveNetwork(query: ByteArray) = resolveRaw(activeNetwork, query)
     }

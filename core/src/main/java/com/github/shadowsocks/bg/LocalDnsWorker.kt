@@ -35,7 +35,7 @@ class LocalDnsWorker(private val resolver: suspend (ByteArray) -> ByteArray) : C
                     when (e) {
                         is TimeoutCancellationException -> Timber.w("Resolving timed out")
                         is CancellationException -> { } // ignore
-                        is IOException -> Timber.d(e)
+                        is IOException -> Timber.w(e)
                         is UnsupportedOperationException -> Timber.w(e.message)
                         else -> Timber.w(e)
                     }
