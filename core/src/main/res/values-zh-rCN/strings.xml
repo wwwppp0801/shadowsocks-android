@@ -190,4 +190,18 @@
     <string name="service_subscription">"订阅服务"</string>
     <string name="service_subscription_working">"正在更新订阅 (%d / %d)"</string>
     <string name="service_subscription_finishing">"订阅更新中"</string>
+    <!-- routing rules -->
+    <string name="routing_rules">"路由规则"</string>
+    <string name="routing_rule">"路由规则"</string>
+    <string name="routing_rule_custom">"自定义（独立）"</string>
+    <string name="routing_rule_add">"新建路由规则"</string>
+    <string name="routing_rule_edit">"编辑路由规则"</string>
+    <string name="routing_rule_edit_shared">"编辑共享路由规则"</string>
+    <string name="routing_rule_name">"规则名称"</string>
+    <string name="routing_rule_name_empty">"规则名称不能为空"</string>
+    <string name="routing_rule_managed_summary">"由共享路由规则接管：%s"</string>
+    <string name="routing_rule_bound_profiles">"已绑定 %d 个节点"</string>
+    <string name="routing_rule_delete_confirm">"删除路由规则“%s”？"</string>
+    <string name="routing_rule_delete_confirm_bound">"删除路由规则“%1$s”？已绑定的 %2$d 个节点将解除绑定并保留当前路由配置。"</string>
+    <string name="routing_rule_default_name">"路由规则 %d"</string>
 </resources>

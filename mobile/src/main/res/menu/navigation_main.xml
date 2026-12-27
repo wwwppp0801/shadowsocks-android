@@ -11,6 +11,9 @@
         <item android:id="@+id/customRules"
               android:title="@string/custom_rules"
               android:icon="@drawable/ic_action_assignment"/>
+        <item android:id="@+id/routingRules"
+              android:title="@string/routing_rules"
+              android:icon="@drawable/ic_maps_directions"/>
         <item android:id="@+id/globalSettings"
               android:title="@string/settings"
               android:icon="@drawable/ic_action_settings"/>

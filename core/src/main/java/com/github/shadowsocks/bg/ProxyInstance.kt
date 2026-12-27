@@ -40,7 +40,7 @@ import java.net.URISyntaxException
 /**
  * This class sets up environment for ss-local.
  */
-class ProxyInstance(val profile: Profile, private val route: String = profile.route) {
+class ProxyInstance(val profile: Profile, private val route: String = profile.effectiveRouting().route) {
     init {
         require(profile.host.isNotEmpty() && (profile.method == "none" || profile.password.isNotEmpty())) {
             app.getString(R.string.proxy_empty)

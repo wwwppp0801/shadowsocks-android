@@ -39,6 +39,17 @@
     <PreferenceCategory
             app:title="@string/feature_cat">
 
+        <Preference
+                app:key="routingRule"
+                app:icon="@drawable/ic_maps_directions"
+                app:persistent="false"
+                app:title="@string/routing_rule"
+                app:summary="@string/routing_rule_custom"/>
+        <Preference
+                app:key="routingRuleEdit"
+                app:icon="@drawable/ic_action_settings"
+                app:persistent="false"
+                app:title="@string/routing_rule_edit_shared"/>
         <com.takisoft.preferencex.SimpleMenuPreference
                 app:key="route"
                 app:icon="@drawable/ic_maps_directions"

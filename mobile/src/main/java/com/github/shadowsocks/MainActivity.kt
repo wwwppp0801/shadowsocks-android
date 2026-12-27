@@ -206,6 +206,7 @@ class MainActivity : AppCompatActivity(), ShadowsocksConnection.Callback, OnPref
                     return true
                 }
                 R.id.customRules -> displayFragment(CustomRulesFragment())
+                R.id.routingRules -> displayFragment(RoutingRulesFragment())
                 R.id.subscriptions -> displayFragment(SubscriptionFragment())
                 else -> return false
             }

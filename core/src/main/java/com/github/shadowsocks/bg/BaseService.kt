@@ -329,9 +329,10 @@ object BaseService {
                 return Service.START_NOT_STICKY
             }
             val (profile, fallback) = expanded
+            val effectiveRoute = profile.effectiveRouting().route
             try {
-                data.proxy = ProxyInstance(profile)
-                data.udpFallback = if (fallback == null) null else ProxyInstance(fallback, profile.route)
+                data.proxy = ProxyInstance(profile, effectiveRoute)
+                data.udpFallback = if (fallback == null) null else ProxyInstance(fallback, effectiveRoute)
             } catch (e: IllegalArgumentException) {
                 data.notification = createNotification("")
                 stopRunner(false, e.message)
@@ -355,7 +356,7 @@ object BaseService {
                 try {
                     Executable.killAll()    // clean up old processes
                     preInit()
-                    if (profile.route == Acl.CUSTOM_RULES) try {
+                    if (effectiveRoute == Acl.CUSTOM_RULES) try {
                         withContext(Dispatchers.IO) {
                             Acl.customRules.flatten(10, this@Interface::openConnection).also {
                                 Acl.save(Acl.CUSTOM_RULES, it)

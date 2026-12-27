@@ -149,6 +149,21 @@
   <string name="edit_rule">Edit rule</string>
   <string name="cleartext_http_warning">Cleartext HTTP traffic is insecure</string>
 
+  <!-- routing rules -->
+  <string name="routing_rules">Routing rules</string>
+  <string name="routing_rule">Routing rule</string>
+  <string name="routing_rule_custom">Custom (independent)</string>
+  <string name="routing_rule_add">Add routing rule</string>
+  <string name="routing_rule_edit">Edit routing rule</string>
+  <string name="routing_rule_edit_shared">Edit shared routing rule</string>
+  <string name="routing_rule_name">Rule name</string>
+  <string name="routing_rule_name_empty">Rule name cannot be empty</string>
+  <string name="routing_rule_managed_summary">Managed by shared routing rule: %s</string>
+  <string name="routing_rule_bound_profiles">%d bound profile(s)</string>
+  <string name="routing_rule_delete_confirm">Delete routing rule \"%s\"?</string>
+  <string name="routing_rule_delete_confirm_bound">Delete routing rule \"%1$s\"? %2$d bound profile(s) will be detached and keep their current routing settings.</string>
+  <string name="routing_rule_default_name">Routing rule %d</string>
+
   <!-- plugin -->
   <string name="plugin">Plugin</string>
   <string name="plugin_configure">Configure…</string>

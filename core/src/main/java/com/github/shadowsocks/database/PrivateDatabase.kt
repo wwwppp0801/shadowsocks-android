@@ -32,7 +32,7 @@ import com.github.shadowsocks.utils.Key
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
 
-@Database(entities = [Profile::class, KeyValuePair::class], version = 29)
+@Database(entities = [Profile::class, KeyValuePair::class, RoutingRule::class], version = 30)
 @TypeConverters(Profile.SubscriptionStatus::class)
 abstract class PrivateDatabase : RoomDatabase() {
     companion object {
@@ -42,7 +42,8 @@ abstract class PrivateDatabase : RoomDatabase() {
                         Migration26,
                         Migration27,
                         Migration28,
-                        Migration29
+                        Migration29,
+                        Migration30
                 )
                 allowMainThreadQueries()
                 enableMultiInstanceInvalidation()
@@ -53,9 +54,11 @@ abstract class PrivateDatabase : RoomDatabase() {
 
         val profileDao get() = instance.profileDao()
         val kvPairDao get() = instance.keyValuePairDao()
+        val routingRuleDao get() = instance.routingRuleDao()
     }
     abstract fun profileDao(): Profile.Dao
     abstract fun keyValuePairDao(): KeyValuePair.Dao
+    abstract fun routingRuleDao(): RoutingRule.Dao
 
     object Migration26 : RecreateSchemaMigration(25, 26, "Profile",
             "(`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT, `host` TEXT NOT NULL, `remotePort` INTEGER NOT NULL, `password` TEXT NOT NULL, `method` TEXT NOT NULL, `route` TEXT NOT NULL, `remoteDns` TEXT NOT NULL, `proxyApps` INTEGER NOT NULL, `bypass` INTEGER NOT NULL, `udpdns` INTEGER NOT NULL, `ipv6` INTEGER NOT NULL, `individual` TEXT NOT NULL, `tx` INTEGER NOT NULL, `rx` INTEGER NOT NULL, `userOrder` INTEGER NOT NULL, `plugin` TEXT)",
@@ -77,5 +80,11 @@ abstract class PrivateDatabase : RoomDatabase() {
         override fun migrate(database: SupportSQLiteDatabase) =
                 database.execSQL("ALTER TABLE `Profile` ADD COLUMN `subscription` INTEGER NOT NULL DEFAULT " +
                         Profile.SubscriptionStatus.UserConfigured.persistedValue)
+    }
+    object Migration30 : Migration(29, 30) {
+        override fun migrate(database: SupportSQLiteDatabase) {
+            database.execSQL("CREATE TABLE IF NOT EXISTS `RoutingRule` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `route` TEXT NOT NULL, `proxyApps` INTEGER NOT NULL, `bypass` INTEGER NOT NULL, `individual` TEXT NOT NULL)")
+            database.execSQL("ALTER TABLE `Profile` ADD COLUMN `routingRuleId` INTEGER")
+        }
     }
 }

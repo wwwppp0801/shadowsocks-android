@@ -42,6 +42,10 @@ object Key {
     const val portTransproxy = "portTransproxy"
 
     const val route = "route"
+    const val routingRule = "routingRule"
+    const val routingRuleId = "routingRuleId"
+    const val routingRuleName = "routingRuleName"
+    const val routingRuleEdit = "routingRuleEdit"
 
     const val persistAcrossReboot = "isAutoConnect"
     const val directBootAware = "directBootAware"
@@ -81,4 +85,5 @@ object Action {
     const val ABORT = "com.github.shadowsocks.ABORT"
 
     const val EXTRA_PROFILE_ID = "com.github.shadowsocks.EXTRA_PROFILE_ID"
+    const val EXTRA_ROUTING_RULE_ID = "com.github.shadowsocks.EXTRA_ROUTING_RULE_ID"
 }

@@ -41,12 +41,16 @@ import androidx.core.view.ViewCompat
 import androidx.fragment.app.setFragmentResultListener
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceDataStore
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SwitchPreference
+import com.github.shadowsocks.database.EffectiveRouting
 import com.github.shadowsocks.database.Profile
 import com.github.shadowsocks.database.ProfileManager
+import com.github.shadowsocks.database.RoutingRuleManager
+import com.takisoft.preferencex.SimpleMenuPreference
 import com.github.shadowsocks.plugin.NoPlugin
 import com.github.shadowsocks.plugin.PluginConfiguration
 import com.github.shadowsocks.plugin.PluginContract
@@ -92,12 +96,18 @@ class ProfileConfigFragment : PreferenceFragmentCompat(),
     }
 
     private var profileId = -1L
+    private lateinit var routingRule: Preference
+    private lateinit var routingRuleEdit: Preference
+    private lateinit var routePref: SimpleMenuPreference
     private lateinit var isProxyApps: SwitchPreference
     private lateinit var plugin: PluginPreference
     private lateinit var pluginConfigure: EditTextPreference
     private lateinit var pluginConfiguration: PluginConfiguration
     private lateinit var receiver: BroadcastReceiver
     private lateinit var udpFallback: Preference
+    private var editingSharedRule = false
+    private var savedOwnRouting: EffectiveRouting? = null
+    private var savedDirty = false
 
     private fun makeDirt() {
         DataStore.dirty = true
@@ -134,6 +144,32 @@ class ProfileConfigFragment : PreferenceFragmentCompat(),
         findPreference<EditTextPreference>(Key.remotePort)!!.setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
         findPreference<EditTextPreference>(Key.password)!!.summaryProvider = PasswordSummaryProvider
         val serviceMode = DataStore.serviceMode
+        routingRule = findPreference(Key.routingRule)!!
+        routingRule.setOnPreferenceClickListener {
+            showRoutingRulePicker()
+            true
+        }
+        routingRuleEdit = findPreference(Key.routingRuleEdit)!!
+        routingRuleEdit.setOnPreferenceClickListener {
+            val rule = DataStore.routingRuleId?.let { RoutingRuleManager.getRoutingRule(it) }
+            if (rule != null) {
+                savedOwnRouting = EffectiveRouting(
+                    DataStore.privateStore.getString(Key.route) ?: "",
+                    DataStore.proxyApps,
+                    DataStore.bypass,
+                    DataStore.individual,
+                )
+                savedDirty = DataStore.dirty
+                editingSharedRule = true
+                rule.serialize()
+                startActivity(
+                    Intent(activity, RoutingRuleConfigActivity::class.java)
+                        .putExtra(Action.EXTRA_ROUTING_RULE_ID, rule.id)
+                )
+            }
+            true
+        }
+        routePref = findPreference(Key.route)!!
         findPreference<Preference>(Key.ipv6)!!.isEnabled = serviceMode == Key.modeVpn
         isProxyApps = findPreference(Key.proxyApps)!!
         isProxyApps.isEnabled = serviceMode == Key.modeVpn
@@ -142,6 +178,7 @@ class ProfileConfigFragment : PreferenceFragmentCompat(),
             if (newValue as Boolean) makeDirt()
             newValue
         }
+        refreshRoutingRuleUi()
         findPreference<Preference>(Key.metered)!!.apply {
             if (Build.VERSION.SDK_INT >= 28) isEnabled = serviceMode == Key.modeVpn else remove()
         }
@@ -227,9 +264,68 @@ class ProfileConfigFragment : PreferenceFragmentCompat(),
         }
     }
 
+    private fun showRoutingRulePicker() {
+        val rules = RoutingRuleManager.getAllRoutingRules()
+        val labels = arrayOf(getString(R.string.routing_rule_custom)) + rules.map { it.name }.toTypedArray()
+        val currentId = DataStore.routingRuleId
+        val checked = if (currentId == null) 0 else rules.indexOfFirst { it.id == currentId }.let {
+            if (it >= 0) it + 1 else 0
+        }
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.routing_rule)
+            .setSingleChoiceItems(labels, checked) { dialog, which ->
+                val newId = if (which == 0) null else rules[which - 1].id
+                if (newId != DataStore.routingRuleId) {
+                    DataStore.routingRuleId = newId
+                    makeDirt()
+                    refreshRoutingRuleUi()
+                }
+                dialog.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun refreshRoutingRuleUi() {
+        val serviceMode = DataStore.serviceMode
+        val rule = DataStore.routingRuleId?.let { RoutingRuleManager.getRoutingRule(it) }
+        if (rule != null) {
+            val managedSummary = getString(R.string.routing_rule_managed_summary, rule.name)
+            routingRule.summary = rule.name
+            routingRuleEdit.isVisible = true
+            routePref.isEnabled = false
+            routePref.summaryProvider = null
+            routePref.summary = managedSummary
+            isProxyApps.isEnabled = false
+            isProxyApps.isChecked = rule.proxyApps
+            isProxyApps.summary = managedSummary
+        } else {
+            if (DataStore.routingRuleId != null) DataStore.routingRuleId = null
+            routingRule.setSummary(R.string.routing_rule_custom)
+            routingRuleEdit.isVisible = false
+            routePref.isEnabled = true
+            routePref.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+            isProxyApps.isEnabled = serviceMode == Key.modeVpn
+            isProxyApps.isChecked = DataStore.proxyApps
+            isProxyApps.setSummary(R.string.proxied_apps_summary)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        isProxyApps.isChecked = DataStore.proxyApps // fetch proxyApps updated by AppManager
+        if (editingSharedRule) {
+            editingSharedRule = false
+            savedOwnRouting?.let { own ->
+                DataStore.privateStore.putString(Key.route, own.route)
+                DataStore.proxyApps = own.proxyApps
+                DataStore.bypass = own.bypass
+                DataStore.individual = own.individual
+            }
+            savedOwnRouting = null
+            DataStore.dirty = savedDirty
+            (activity as ProfileConfigActivity).unsavedChangesHandler.isEnabled = savedDirty
+        }
+        refreshRoutingRuleUi()
         val fallbackProfile = DataStore.udpFallback?.let { ProfileManager.getProfile(it) }
         if (fallbackProfile == null) udpFallback.setSummary(R.string.plugin_disabled)
         else udpFallback.summary = fallbackProfile.formattedName
