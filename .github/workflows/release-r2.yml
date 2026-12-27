@@ -26,7 +26,7 @@ permissions:
 
 env:
   R2_BUCKET: shadowsocks-android
-  R2_BASE_URL: https://ss.wangp.org
+  R2_BASE_URL: https://ss.clipbin.app
 
 concurrency:
   group: release-r2-${{ github.ref }}

@@ -16,7 +16,7 @@ import {
   validateExistingManifest,
 } from './generate-r2-index.mjs'
 
-const BASE = 'https://ss.wangp.org'
+const BASE = 'https://ss.clipbin.app'
 
 function apkAsset(tag, name, module, abi, sha256 = `${name}-sha`) {
   return {

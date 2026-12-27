@@ -15,7 +15,7 @@ jobs:
       cancel-in-progress: false
     env:
       R2_BUCKET: shadowsocks-android
-      R2_BASE_URL: https://ss.wangp.org
+      R2_BASE_URL: https://ss.clipbin.app
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
