@@ -53,7 +53,6 @@ import com.github.shadowsocks.widget.ServiceButton
 import com.github.shadowsocks.widget.StatsBar
 import com.google.android.material.navigation.NavigationView
 import com.google.android.material.snackbar.Snackbar
-import com.google.firebase.analytics.FirebaseAnalytics
 
 class MainActivity : AppCompatActivity(), ShadowsocksConnection.Callback, OnPreferenceDataStoreChangeListener,
         NavigationView.OnNavigationItemSelectedListener {
@@ -201,10 +200,7 @@ class MainActivity : AppCompatActivity(), ShadowsocksConnection.Callback, OnPref
                     connection.bandwidthTimeout = connection.bandwidthTimeout   // request stats update
                 }
                 R.id.globalSettings -> displayFragment(GlobalSettingsFragment())
-                R.id.about -> {
-                    FirebaseAnalytics.getInstance(this).logEvent("about", null)
-                    displayFragment(AboutFragment())
-                }
+                R.id.about -> displayFragment(AboutFragment())
                 R.id.faq -> {
                     launchUrl(getString(R.string.faq_url))
                     return true

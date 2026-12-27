@@ -159,7 +159,7 @@ class Acl {
             child.flatten(depth - 1, connect)
             if (bypass != child.bypass) {
                 Timber.w("Imported network ACL has a conflicting mode set. " +
-                        "This will probably not work as intended. URL: $url")
+                        "This will probably not work as intended. Host: ${url.host}")
                 child.subnets.clear() // subnets for the different mode are discarded
                 child.bypass = bypass
             }

@@ -125,7 +125,7 @@ data class Profile(
                         profile.name = uri.fragment
                         profile
                     } else {
-                        Timber.e("Unrecognized URI: ${it.value}")
+                        Timber.e("Unrecognized ss:// URI")
                         null
                     }
                 } else {
@@ -148,16 +148,16 @@ data class Profile(
                             profile.name = uri.fragment ?: ""
                             profile
                         } catch (e: URISyntaxException) {
-                            Timber.e("Invalid URI: ${it.value}")
+                            Timber.e("Invalid ss:// URI")
                             null
                         }
                     } else {
-                        Timber.e("Unknown user info: ${it.value}")
+                        Timber.e("Unknown user info in ss:// URI")
                         null
                     }
                 }
             } catch (e: IllegalArgumentException) {
-                Timber.e("Invalid base64 detected: ${it.value}")
+                Timber.e("Invalid base64 detected in ss:// URI")
                 null
             }
         }.filterNotNull()
