@@ -49,7 +49,7 @@ fun Project.setupCore() {
     android.apply {
         defaultConfig {
             versionCode = 5030550
-            versionName = "5.3.5-nightly"
+            versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "5.3.5-nightly"
         }
         compileOptions.isCoreLibraryDesugaringEnabled = true
         lint.apply {
