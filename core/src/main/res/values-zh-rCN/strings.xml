@@ -204,4 +204,26 @@
     <string name="routing_rule_delete_confirm">"删除路由规则“%s”？"</string>
     <string name="routing_rule_delete_confirm_bound">"删除路由规则“%1$s”？已绑定的 %2$d 个节点将解除绑定并保留当前路由配置。"</string>
     <string name="routing_rule_default_name">"路由规则 %d"</string>
+
+    <!-- updater -->
+    <string name="check_for_updates">"检查更新"</string>
+    <string name="update_checking">"正在检查更新…"</string>
+    <string name="update_available_title">"发现新版本"</string>
+    <string name="update_up_to_date_title">"已是最新版本"</string>
+    <string name="update_dialog_message">"当前版本：%1$s\n最新版本：%2$s\n匹配架构：%3$s\n文件大小：%4$s"</string>
+    <string name="update_dialog_message_no_asset">"当前版本：%1$s\n最新版本：%2$s\n\n未找到适配当前设备的安装包。"</string>
+    <string name="update_download_install">"下载并安装"</string>
+    <string name="update_reinstall">"重新安装"</string>
+    <string name="update_open_releases_page">"打开下载页"</string>
+    <string name="update_downloading_title">"正在下载更新"</string>
+    <string name="update_downloading_progress">"%1$s / %2$s (%3$d%%)"</string>
+    <string name="update_downloading_progress_unknown">"%1$s"</string>
+    <string name="update_verifying">"正在校验 SHA-256…"</string>
+    <string name="update_check_failed">"检查更新失败：%s"</string>
+    <string name="update_download_failed">"下载失败：%s"</string>
+    <string name="update_sha256_mismatch">"SHA-256 校验失败"</string>
+    <string name="update_unknown_sources_title">"需要安装权限"</string>
+    <string name="update_unknown_sources_message">"请在系统设置中允许本应用“安装未知应用”，授权后将自动继续安装。"</string>
+    <string name="update_open_settings">"前往设置"</string>
+    <string name="update_install_failed">"无法启动安装程序：%s"</string>
 </resources>

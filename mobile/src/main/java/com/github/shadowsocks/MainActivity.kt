@@ -28,7 +28,12 @@ import android.view.KeyEvent
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
@@ -37,6 +42,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.view.*
 import androidx.drawerlayout.widget.DrawerLayout
+import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceDataStore
 import com.github.shadowsocks.acl.CustomRulesFragment
 import com.github.shadowsocks.aidl.IShadowsocksService
@@ -46,13 +52,24 @@ import com.github.shadowsocks.bg.BaseService
 import com.github.shadowsocks.preference.DataStore
 import com.github.shadowsocks.preference.OnPreferenceDataStoreChangeListener
 import com.github.shadowsocks.subscription.SubscriptionFragment
+import com.github.shadowsocks.updater.AppUpdater
+import com.github.shadowsocks.updater.ReleaseAsset
+import com.github.shadowsocks.updater.Sha256MismatchException
+import com.github.shadowsocks.updater.UpdateCheckResult
 import com.github.shadowsocks.utils.Key
 import com.github.shadowsocks.utils.StartService
 import com.github.shadowsocks.widget.ListHolderListener
 import com.github.shadowsocks.widget.ServiceButton
 import com.github.shadowsocks.widget.StatsBar
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 class MainActivity : AppCompatActivity(), ShadowsocksConnection.Callback, OnPreferenceDataStoreChangeListener,
         NavigationView.OnNavigationItemSelectedListener {
@@ -131,6 +148,16 @@ class MainActivity : AppCompatActivity(), ShadowsocksConnection.Callback, OnPref
         if (it) snackbar().setText(R.string.vpn_permission_denied).show()
     }
 
+    private var updateJob: Job? = null
+    private var pendingInstallApk: File? = null
+    private val unknownSourcesLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val apk = pendingInstallApk
+        if (apk != null && apk.exists() && AppUpdater.canRequestPackageInstalls(this)) {
+            pendingInstallApk = null
+            launchApkInstaller(apk)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -205,6 +232,11 @@ class MainActivity : AppCompatActivity(), ShadowsocksConnection.Callback, OnPref
                     launchUrl(getString(R.string.faq_url))
                     return true
                 }
+                R.id.checkUpdate -> {
+                    drawer.closeDrawers()
+                    checkForUpdates()
+                    return true
+                }
                 R.id.customRules -> displayFragment(CustomRulesFragment())
                 R.id.routingRules -> displayFragment(RoutingRulesFragment())
                 R.id.subscriptions -> displayFragment(SubscriptionFragment())
@@ -240,7 +272,203 @@ class MainActivity : AppCompatActivity(), ShadowsocksConnection.Callback, OnPref
         super.onStop()
     }
 
+    private fun checkForUpdates() {
+        updateJob?.cancel()
+        val checkingDialog = buildProgressDialog(getString(R.string.update_checking), indeterminate = true).first.apply {
+            setCancelable(true)
+            setOnCancelListener { updateJob?.cancel() }
+            show()
+        }
+        updateJob = lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    AppUpdater.checkForUpdate(BuildConfig.VERSION_NAME)
+                }
+                checkingDialog.dismiss()
+                if (!isFinishing && !isDestroyed) {
+                    showUpdateResultDialog(result)
+                }
+            } catch (_: CancellationException) {
+                checkingDialog.dismiss()
+            } catch (e: Exception) {
+                checkingDialog.dismiss()
+                if (!isFinishing && !isDestroyed) {
+                    snackbar(getString(R.string.update_check_failed, e.localizedMessage ?: e.javaClass.simpleName)).show()
+                }
+            }
+        }
+    }
+
+    private fun showUpdateResultDialog(result: UpdateCheckResult) {
+        val asset = result.matchedAsset
+        val titleRes = if (result.hasUpdate) R.string.update_available_title else R.string.update_up_to_date_title
+        val message = if (asset != null) {
+            getString(
+                R.string.update_dialog_message,
+                result.currentVersion,
+                result.release.version,
+                asset.abi,
+                asset.sizeFormatted,
+            )
+        } else {
+            getString(
+                R.string.update_dialog_message_no_asset,
+                result.currentVersion,
+                result.release.version,
+            )
+        }
+
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle(titleRes)
+            .setMessage(message)
+            .setNegativeButton(android.R.string.cancel, null)
+
+        if (asset != null) {
+            val actionRes = if (result.hasUpdate) R.string.update_download_install else R.string.update_reinstall
+            builder.setPositiveButton(actionRes) { _, _ -> downloadAndInstallUpdate(asset) }
+            builder.setNeutralButton(R.string.update_open_releases_page) { _, _ ->
+                launchUrl(AppUpdater.RELEASES_PAGE_URL)
+            }
+        } else {
+            builder.setPositiveButton(R.string.update_open_releases_page) { _, _ ->
+                launchUrl(AppUpdater.RELEASES_PAGE_URL)
+            }
+        }
+        builder.show()
+    }
+
+    private fun downloadAndInstallUpdate(asset: ReleaseAsset) {
+        updateJob?.cancel()
+        val (dialog, progressBar, statusView) = buildProgressDialog(
+            getString(R.string.update_downloading_title),
+            indeterminate = false,
+        )
+        dialog.setCancelable(true)
+        dialog.setOnCancelListener { updateJob?.cancel() }
+        dialog.show()
+
+        updateJob = lifecycleScope.launch {
+            try {
+                val apkFile = withContext(Dispatchers.IO) {
+                    AppUpdater.downloadApk(
+                        context = applicationContext,
+                        asset = asset,
+                        onProgress = { downloaded, total ->
+                            runOnUiThread {
+                                if (!dialog.isShowing) return@runOnUiThread
+                                if (total > 0L) {
+                                    val percent = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                                    progressBar.isIndeterminate = false
+                                    progressBar.max = 100
+                                    progressBar.progress = percent
+                                    statusView.text = getString(
+                                        R.string.update_downloading_progress,
+                                        AppUpdater.formatBytes(downloaded),
+                                        AppUpdater.formatBytes(total),
+                                        percent,
+                                    )
+                                } else {
+                                    progressBar.isIndeterminate = true
+                                    statusView.text = getString(
+                                        R.string.update_downloading_progress_unknown,
+                                        AppUpdater.formatBytes(downloaded),
+                                    )
+                                }
+                            }
+                        },
+                        onVerifying = {
+                            runOnUiThread {
+                                if (!dialog.isShowing) return@runOnUiThread
+                                progressBar.isIndeterminate = true
+                                statusView.text = getString(R.string.update_verifying)
+                            }
+                        },
+                    )
+                }
+                dialog.dismiss()
+                if (!isFinishing && !isDestroyed) {
+                    installDownloadedApk(apkFile)
+                }
+            } catch (_: CancellationException) {
+                dialog.dismiss()
+            } catch (e: Sha256MismatchException) {
+                dialog.dismiss()
+                if (!isFinishing && !isDestroyed) {
+                    snackbar(getString(R.string.update_download_failed, getString(R.string.update_sha256_mismatch))).show()
+                }
+            } catch (e: Exception) {
+                dialog.dismiss()
+                if (!isFinishing && !isDestroyed) {
+                    snackbar(getString(R.string.update_download_failed, e.localizedMessage ?: e.javaClass.simpleName)).show()
+                }
+            }
+        }
+    }
+
+    private fun installDownloadedApk(apkFile: File) {
+        if (!AppUpdater.canRequestPackageInstalls(this)) {
+            pendingInstallApk = apkFile
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.update_unknown_sources_title)
+                .setMessage(R.string.update_unknown_sources_message)
+                .setPositiveButton(R.string.update_open_settings) { _, _ ->
+                    try {
+                        unknownSourcesLauncher.launch(AppUpdater.createUnknownSourcesIntent(this))
+                    } catch (e: ActivityNotFoundException) {
+                        snackbar(getString(R.string.update_install_failed, e.localizedMessage ?: e.javaClass.simpleName)).show()
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
+        }
+        launchApkInstaller(apkFile)
+    }
+
+    private fun launchApkInstaller(apkFile: File) {
+        try {
+            startActivity(AppUpdater.createInstallIntent(this, apkFile))
+        } catch (e: Exception) {
+            snackbar(getString(R.string.update_install_failed, e.localizedMessage ?: e.javaClass.simpleName)).show()
+        }
+    }
+
+    private fun buildProgressDialog(
+        title: String,
+        indeterminate: Boolean,
+    ): Triple<AlertDialog, ProgressBar, TextView> {
+        val padding = (24 * resources.displayMetrics.density).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, padding / 2, padding, padding / 2)
+        }
+        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = indeterminate
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val statusView = TextView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = padding / 2
+            }
+        }
+        container.addView(progressBar)
+        container.addView(statusView)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setView(container)
+            .setNegativeButton(android.R.string.cancel) { d, _ -> d.cancel() }
+            .create()
+        return Triple(dialog, progressBar, statusView)
+    }
+
     override fun onDestroy() {
+        updateJob?.cancel()
         super.onDestroy()
         DataStore.publicStore.unregisterChangeListener(this)
         connection.disconnect(this)

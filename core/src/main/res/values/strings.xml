@@ -172,4 +172,26 @@
   <string name="plugin_untrusted">Warning: This plugin does not seem to come from a known trusted source.</string>
   <string name="profile_plugin">Plugin: %s</string>
   <string name="plugin_auto_connect_unlock_only">This plugin might not work with Auto Connect</string>
+
+  <!-- updater -->
+  <string name="check_for_updates">Check for updates</string>
+  <string name="update_checking">Checking for updates…</string>
+  <string name="update_available_title">Update available</string>
+  <string name="update_up_to_date_title">Up to date</string>
+  <string name="update_dialog_message">Current version: %1$s\nLatest version: %2$s\nABI: %3$s\nSize: %4$s</string>
+  <string name="update_dialog_message_no_asset">Current version: %1$s\nLatest version: %2$s\n\nNo matching APK found for this device.</string>
+  <string name="update_download_install">Download &amp; Install</string>
+  <string name="update_reinstall">Reinstall</string>
+  <string name="update_open_releases_page">Open download page</string>
+  <string name="update_downloading_title">Downloading update</string>
+  <string name="update_downloading_progress">%1$s / %2$s (%3$d%%)</string>
+  <string name="update_downloading_progress_unknown">%1$s</string>
+  <string name="update_verifying">Verifying SHA-256…</string>
+  <string name="update_check_failed">Failed to check for updates: %s</string>
+  <string name="update_download_failed">Download failed: %s</string>
+  <string name="update_sha256_mismatch">SHA-256 checksum mismatch</string>
+  <string name="update_unknown_sources_title">Install permission required</string>
+  <string name="update_unknown_sources_message">Please allow this app to install unknown apps in system settings to continue.</string>
+  <string name="update_open_settings">Open settings</string>
+  <string name="update_install_failed">Failed to launch installer: %s</string>
 </resources>
